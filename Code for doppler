@@ -1,0 +1,77 @@
+clc; clear; close all;
+
+%% =======================
+% Radar Configuration
+%% =======================
+numADCSamples = 256;
+numChirps     = 128;
+numRX         = 4;
+
+%% =======================
+% Paths
+%% =======================
+inputFolder  = 'C:\Users\HP\Desktop\Work\Antenna\fall';
+outputFolder = 'C:\Users\HP\Desktop\Work\Antenna\RD_maps_baseline';
+
+if ~exist(outputFolder, 'dir')
+    mkdir(outputFolder);
+end
+
+files = dir(fullfile(inputFolder, 'fall_*_Raw_0.bin'));
+fprintf('Total fall files: %d\n', length(files));
+
+%% =======================
+% FFT Windows
+%% =======================
+rangeWindow   = hamming(numADCSamples);
+dopplerWindow = hamming(numChirps);
+
+%% =======================
+% Loop over files
+%% =======================
+for fileIdx = 1:length(files)
+
+    fileName = fullfile(inputFolder, files(fileIdx).name);
+    fprintf('Processing %s\n', files(fileIdx).name);
+
+    %% Read ADC data
+    fid = fopen(fileName, 'r');
+    rawData = fread(fid, 'int16');
+    fclose(fid);
+
+    %% Convert to complex IQ
+    rawData = reshape(rawData, 2, []);
+    rawData = rawData(1,:) + 1j * rawData(2,:);
+
+    %% Reshape to radar cube
+    samplesPerFrame = numADCSamples * numChirps * numRX;
+    numFrames = floor(length(rawData) / samplesPerFrame);
+    rawData = rawData(1:numFrames * samplesPerFrame);
+
+    radarCube = reshape(rawData, ...
+        numADCSamples, numRX, numChirps, numFrames);
+
+    %% Use RX1 and middle frame
+    rxData = squeeze(radarCube(:,1,:,:));
+    frameID = round(numFrames / 2);
+    frameData = rxData(:,:,frameID);
+
+    %% Range FFT
+    rangeFFT = fft(frameData .* rangeWindow, [], 1);
+
+    %% Doppler FFT
+    dopplerFFT = fftshift(fft(rangeFFT .* dopplerWindow.', [], 2), 2);
+
+    %% Range–Doppler Map
+    RDmap = abs(dopplerFFT).^2;
+    RDmap_dB = 10 * log10(RDmap + eps);
+
+    %% Save as image
+    outputFile = fullfile(outputFolder, ...
+        replace(files(fileIdx).name, '.bin', '.png'));
+
+    imwrite(mat2gray(RDmap_dB), outputFile);
+
+end
+
+fprintf('✅ All Range–Doppler maps saved successfully.\n');
